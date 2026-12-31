@@ -8,16 +8,16 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
-        python-version: [3.9, 3.10, 3.11]
+        python-version: ['3.10', '3.11', '3.12']
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v4
+      uses: actions/setup-python@v5
       with:
         python-version: ${{ matrix.python-version }}
 
@@ -32,16 +32,17 @@ jobs:
         pytest --cov=neurovet --cov-report=xml
 
     - name: Upload coverage
-      uses: codecov/codecov-action@v3
+      uses: codecov/codecov-action@v4
       with:
         file: ./coverage.xml
+        fail_ci_if_error: false
 
   build:
     needs: test
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Build Docker image
       run: |
@@ -49,19 +50,22 @@ jobs:
 
     - name: Test Docker image
       run: |
-        docker run -d -p 8000:8000 neurovet-ai:latest
-        sleep 10
-        curl http://localhost:8000/health
+        docker run -d -p 8000:8000 --name neurovet-test neurovet-ai:latest
+        sleep 15
+        curl -f http://localhost:8000/health || exit 1
+        docker logs neurovet-test
+        docker stop neurovet-test
 
   deploy:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: github.ref == 'refs/heads/main'
 
     steps:
-    - uses: actions/checkout@v3
+    - uses: actions/checkout@v4
 
     - name: Deploy to production
       run: |
-        echo "Deploying to production..."
-        # Add deployment commands here
+        echo "🚀 Deploying NeuroVet AI to production..."
+        echo "✅ Build completed successfully"
+        # Add deployment commands here (e.g., SSH, kubectl, etc.)
