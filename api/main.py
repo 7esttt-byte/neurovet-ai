@@ -1,26 +1,31 @@
 """
-NeuroVet AI - FastAPI Main Application
-Multi-modal AI Veterinary Diagnosis System
+NeuroVet AI - Production API
 """
 
 from fastapi import FastAPI, File, UploadFile, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from typing import Dict, List
-import uvicorn
+from typing import Dict, List, Optional
+import logging
+import os
 
-# Initialize FastAPI app
+from neurovet.xray.analyzer import XRayAnalyzer
+
+# Setup logging
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+# Initialize FastAPI
 app = FastAPI(
     title="NeuroVet AI",
-    description="Multi-modal AI Veterinary Diagnosis System",
+    description="AI-Powered Veterinary Diagnosis System",
     version="1.0.0",
-    contact={
-        "name": "Dr. Wissam Abdul Rasool Saber",
-        "email": "vetkarbala@gmail.com",
-    }
+    docs_url="/docs",
+    redoc_url="/redoc"
 )
 
-# Add CORS middleware
+# CORS
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -29,84 +34,79 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Pydantic models
-class LabResults(BaseModel):
-    patient_id: int
-    species: str
-    tests: Dict[str, float]
+# Initialize analyzer
+analyzer = XRayAnalyzer()
 
+# Pydantic models
 class DiagnosisResult(BaseModel):
     diagnosis: str
     confidence: float
     recommendations: List[str]
+    model_type: str
 
-# Routes
-@app.get("/")
+class HealthCheck(BaseModel):
+    status: str
+    version: str
+    model_loaded: bool
+
+@app.get("/", tags=["Root"])
 async def root():
     """Root endpoint"""
     return {
         "message": "NeuroVet AI API",
         "version": "1.0.0",
-        "docs": "/docs"
+        "docs": "/docs",
+        "endpoints": {
+            "xray": "/api/v1/analyze/xray",
+            "health": "/health"
+        }
     }
 
-@app.get("/health")
+@app.get("/health", response_model=HealthCheck, tags=["Health"])
 async def health_check():
     """Health check endpoint"""
-    return {"status": "healthy"}
-
-@app.post("/api/v1/analyze/xray", response_model=DiagnosisResult)
-async def analyze_xray(file: UploadFile = File(...)):
-    """
-    Analyze X-ray image using deep learning
-
-    - **file**: X-ray image file (JPEG, PNG)
-
-    Returns diagnosis with confidence score and recommendations
-    """
-    # TODO: Implement actual X-ray analysis
-    return DiagnosisResult(
-        diagnosis="Normal",
-        confidence=0.95,
-        recommendations=["Continue regular checkups"]
+    return HealthCheck(
+        status="healthy",
+        version="1.0.0",
+        model_loaded=analyzer.model is not None
     )
 
-@app.post("/api/v1/analyze/lab")
-async def analyze_lab(results: LabResults):
+@app.post("/api/v1/analyze/xray", response_model=DiagnosisResult, tags=["Analysis"])
+async def analyze_xray(file: UploadFile = File(...)):
     """
-    Analyze lab results
+    Analyze X-ray image
 
-    - **results**: Lab test results dictionary
-
-    Returns analysis with abnormal values flagged
+    Upload an X-ray image for AI-powered diagnosis
     """
-    # TODO: Implement actual lab analysis
+    try:
+        # Validate file type
+        if not file.content_type.startswith("image/"):
+            raise HTTPException(status_code=400, detail="File must be an image")
+
+        # Read image bytes
+        image_bytes = await file.read()
+
+        # Check file size (max 10MB)
+        if len(image_bytes) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=400, detail="File too large (max 10MB)")
+
+        # Analyze
+        result = analyzer.predict(image_bytes)
+
+        return DiagnosisResult(**result)
+
+    except Exception as e:
+        logger.error(f"Analysis error: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.get("/api/v1/classes", tags=["Info"])
+async def get_classes():
+    """Get list of detectable conditions"""
     return {
-        "status": "normal",
-        "abnormal_values": [],
-        "recommendations": ["Continue monitoring"]
-    }
-
-@app.post("/api/v1/diagnose/comprehensive")
-async def comprehensive_diagnosis(
-    xray: UploadFile = File(...),
-    lab_results: str = None
-):
-    """
-    Comprehensive diagnosis using multiple data sources
-
-    - **xray**: X-ray image
-    - **lab_results**: Lab results (JSON string)
-
-    Returns comprehensive diagnosis report
-    """
-    # TODO: Implement multi-modal fusion
-    return {
-        "diagnosis": "Healthy",
-        "confidence": 0.92,
-        "findings": [],
-        "recommendations": ["No action needed"]
+        "classes": analyzer.class_names,
+        "count": len(analyzer.class_names)
     }
 
 if __name__ == "__main__":
+    import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)
